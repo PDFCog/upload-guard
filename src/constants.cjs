@@ -21,6 +21,7 @@ exports.ISSUE_CODES = Object.freeze([
   'external-content',
   'external-reference',
   'file-too-large',
+  'hidden-content',
   'huge-range',
   'legacy-office',
   'macro',

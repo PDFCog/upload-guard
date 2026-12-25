@@ -99,6 +99,7 @@ fn archive(
             merged: 0,
             validated: 0,
             field: String::new(),
+            hidden: false,
         };
         let mut scan = Scan::Start(part);
         let size = if e.deflated {
@@ -225,9 +226,20 @@ struct Part<'a> {
     validated: u64,
     /// Code of the current Word field, which can be split over runs.
     field: String,
+    /// Hidden content was already reported for this part.
+    hidden: bool,
 }
 
 impl Part<'_> {
+    /// Content a person does not see but a program, or a language model, reads.
+    /// Reported once for each part, as a warning: hidden sheets and text are common in honest files.
+    fn hidden(&mut self, message: &str) {
+        if !self.hidden {
+            self.hidden = true;
+            self.report.warn("hidden-content", message, self.name);
+        }
+    }
+
     fn block(&mut self, code: &'static str, message: &str) {
         self.report.block(code, message, self.name);
     }
@@ -388,6 +400,12 @@ impl Handler for Part<'_> {
                             );
                         }
                     }
+                    "sheet" => {
+                        let state = tag.attr("state").unwrap_or_default();
+                        if state == "hidden" || state == "veryHidden" {
+                            self.hidden("Has a hidden sheet");
+                        }
+                    }
                     _ => {}
                 }
                 self.cells(tag);
@@ -401,8 +419,27 @@ impl Handler for Part<'_> {
                     self.text("instrText", &tag.attr("instr").unwrap_or_default(), true);
                     self.end_field();
                 }
+                // Styles only describe formatting that text may use, so they are left out.
+                "vanish" | "webHidden" if !self.name.ends_with("styles.xml") && on(tag) => {
+                    self.hidden("Has text marked as hidden");
+                }
+                // Font size is in half points: 1 point or less cannot be read.
+                "sz" if !self.name.ends_with("styles.xml")
+                    && tag
+                        .attr("val")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .is_some_and(|v| v <= 2) =>
+                {
+                    self.hidden("Has text too small to read");
+                }
                 _ => {}
             },
+            FileType::Pptx
+                if tag.name == "sld"
+                    && tag.attr("show").is_some_and(|v| v == "0" || v == "false") =>
+            {
+                self.hidden("Has a hidden slide");
+            }
             FileType::Pptx if tag.name.starts_with("hlink") => {
                 let action = tag.attr("action").unwrap_or_default().to_ascii_lowercase();
                 if action.starts_with("ppaction://program")
@@ -478,6 +515,11 @@ impl Handler for Part<'_> {
 }
 
 /// The name of a Word field: the first word of its code.
+/// A Word on/off property is on unless its value says otherwise.
+fn on(tag: &Tag) -> bool {
+    !matches!(tag.attr("val").as_deref(), Some("0" | "false" | "off"))
+}
+
 fn field_word(code: &str) -> &str {
     code.split(|c: char| !c.is_ascii_alphabetic())
         .next()

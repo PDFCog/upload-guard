@@ -34,6 +34,9 @@ files meant to get past it. Every case below is now a test.
 
 ### New
 
+- **`hidden-content` warning:** a hidden sheet or slide, Word text marked as hidden, or text of one
+  point or smaller. A person does not see these, and a language model reading the file does. It is a
+  warning because honest files have them too: 16 of 757 real Office files tested.
 - **For AI agents:** `npx upload-guard mcp` runs a Model Context Protocol server with two tools,
   `check_file` and `check_file_base64`, for Claude, Cursor and other agents. `upload-guard/ai` exports
   the same tools as plain objects for the Claude and OpenAI-style APIs, with `runTool` to run the call.

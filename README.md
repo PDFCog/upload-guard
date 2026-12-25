@@ -126,7 +126,8 @@ both inside this package and with no extra dependencies.
 
 `npx upload-guard mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin
 and stdout. It offers two tools, `check_file` (a path) and `check_file_base64` (content), and nothing
-that writes or deletes. Add it to Claude Code with:
+that writes or deletes. The result also carries the `hidden-content` warning described below, so an agent
+can refuse a file with text its user cannot see. Add it to Claude Code with:
 
 ```sh
 claude mcp add upload-guard -- npx -y upload-guard mcp
@@ -190,7 +191,14 @@ throws a `TypeError` for an unknown tool or wrong arguments.
 | **Any file** | `type-mismatch`, `unsupported-type`, `legacy-office`, `encrypted` | Not what its name says, or cannot be checked. |
 | | `file-too-large`, `timeout`, `check-failed` | The check could not be completed, so the file is not called safe. |
 
-Warnings (`severity: 'warn'`) do not make a file unsafe: `external-reference` and `csv-formula-like`.
+Warnings (`severity: 'warn'`) do not make a file unsafe: `external-reference`, `csv-formula-like` and
+`hidden-content`.
+
+`hidden-content` means the file holds something a person does not see but a program reads: a hidden
+sheet or slide, Word text marked as hidden, or text of one point or smaller. Honest files have these
+too (16 of 757 real Office files tested), so it is a warning. It matters most when a language model will
+read the file, because hidden text is where instructions aimed at the model are put. Treat it as
+blocking there: `if (result.issues.some((issue) => issue.code === 'hidden-content')) ...`
 
 An Office file inside another one, such as the workbook behind a chart, is checked like the upload itself.
 A problem in it is reported with a `part` such as `ppt/embeddings/Workbook1.xlsx > xl/vbaProject.bin`.

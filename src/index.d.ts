@@ -2,7 +2,7 @@ export type FileType = 'xlsx' | 'docx' | 'pptx' | 'pdf' | 'csv' | 'ole' | 'unkno
 
 export type IssueCode =
   | 'activex' | 'check-failed' | 'corrupt' | 'csv-formula' | 'csv-formula-like' | 'dde-field' | 'duplicate-entry'
-  | 'embedded-object' | 'encrypted' | 'external-content' | 'external-reference' | 'file-too-large' | 'huge-range'
+  | 'embedded-object' | 'encrypted' | 'external-content' | 'external-reference' | 'file-too-large' | 'hidden-content' | 'huge-range'
   | 'legacy-office' | 'macro' | 'path-traversal' | 'pdf-active-content' | 'pdf-javascript' | 'pdf-launch' | 'timeout'
   | 'too-many-entries' | 'type-mismatch' | 'unsafe-formula' | 'unsafe-link' | 'unsafe-name' | 'unsupported-type'
   | 'xml-entity' | 'zip-bomb';
