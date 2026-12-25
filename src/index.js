@@ -49,7 +49,8 @@ function next() {
 }
 
 function start() {
-  const worker = new Worker(new URL('./worker.js', import.meta.url));
+  // Without execArgv the thread inherits flags like --input-type, which stop it from starting.
+  const worker = new Worker(new URL('./worker.js', import.meta.url), { execArgv: [] });
   threads++;
   worker.on('message', ({ result, error }) => {
     finish(worker, result, error);

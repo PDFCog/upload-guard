@@ -1,6 +1,6 @@
 {
   "name": "upload-guard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Check untrusted Excel, Word, PowerPoint, PDF and CSV files before any parser opens them.",
   "type": "module",
   "main": "src/index.js",

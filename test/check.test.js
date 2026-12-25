@@ -208,6 +208,15 @@ test('a slow file does not hold up the app, and is stopped at the time limit', a
   await blocks(slow, 'zip-bomb');
 });
 
+test('works in a one-line node command', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const code = `import { checkFile } from ${JSON.stringify(new URL('../src/index.js', import.meta.url).href)};
+    console.log(JSON.stringify(await checkFile(Buffer.from('a,b\\n1,2\\n'), { filename: 'a.csv' })));`;
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code]);
+  assert.deepEqual(JSON.parse(stdout), { safe: true, type: 'csv', issues: [] });
+});
+
 test('checking on the calling thread gives the same answers', async () => {
   const ok = await xlsx();
   const macro = edit(ok, (f) => { f['xl/vbaProject.bin'] = strToU8('x'); });
