@@ -1,53 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
-import ExcelJS from 'exceljs';
-import PDFKit from 'pdfkit';
+import { zipSync, strToU8, strFromU8 } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
 import * as docx from 'docx';
 import PptxGenJS from 'pptxgenjs';
 import { deflateSync } from 'node:zlib';
 import { checkFile } from '../src/index.js';
-
-async function xlsx(build) {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Data');
-  ws.addRow(['Name', 'Total']);
-  ws.addRow(['Asha', 12]);
-  build?.(wb, ws);
-  return Buffer.from(await wb.xlsx.writeBuffer());
-}
-const word = (children) => docx.Packer.toBuffer(new docx.Document({ sections: [{ children }] }));
-function edit(buf, change) {
-  const files = unzipSync(buf);
-  change(files);
-  return Buffer.from(zipSync(files));
-}
-const replace = (files, part, a, b) => {
-  const before = strFromU8(files[part]);
-  const after = before.replace(a, b);
-  assert.notEqual(after, before, `fixture edit did nothing in ${part}`);
-  files[part] = strToU8(after);
-};
-function pdf(build) {
-  return new Promise((resolve) => {
-    const d = new PDFKit();
-    const out = [];
-    d.on('data', (c) => out.push(c)).on('end', () => resolve(Buffer.concat(out)));
-    build(d);
-    d.end();
-  });
-}
-const codes = (r) => r.issues.map((i) => i.code);
-async function blocks(buf, code, options) {
-  const r = await checkFile(buf, options);
-  assert.equal(r.safe, false);
-  assert.ok(codes(r).includes(code), `expected ${code}, got ${codes(r)}`);
-}
-async function passes(buf, type, options) {
-  const r = await checkFile(buf, options);
-  assert.deepEqual([r.type, r.safe, r.issues], [type, true, []]);
-}
+import { xlsx, word, edit, replace, pdf, codes, blocks, passes } from './helpers.js';
 
 test('normal files pass', async () => {
   await passes(await xlsx((wb, ws) => {

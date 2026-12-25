@@ -1,27 +1,35 @@
 import { Worker } from 'node:worker_threads';
 import { basename } from 'node:path';
-import { blocked } from './core.js';
+import { blocked, readOptions } from './core.js';
 import { run } from './run.js';
 
-export { DEFAULT_LIMITS } from './core.js';
+export { DEFAULT_LIMITS, ISSUE_CODES } from './core.js';
 
 const MAX_THREADS = 2;
-const DEFAULT_TIMEOUT_MS = 10_000;
 const idle = [];
 const queue = [];
 let threads = 0;
 
 /**
  * Check a file before a parser opens it. A file problem is always reported in
- * the result; this only throws for a missing path or a wrong argument.
+ * the result; this only throws for a missing path, a wrong argument or a wrong option.
  */
-export function checkFile(input, options = {}) {
-  const { thread = true, timeoutMs = DEFAULT_TIMEOUT_MS, filename, allow, limits } = options;
+export async function checkFile(input, options) {
+  const { thread, timeoutMs, ...settings } = readOptions(options);
   const isPath = typeof input === 'string';
-  if (!isPath && !(input instanceof Uint8Array)) {
-    return Promise.reject(new TypeError('checkFile needs a file path, Buffer or Uint8Array'));
+  if (isPath) {
+    settings.filename ??= basename(input);
+  } else if (typeof Blob !== 'undefined' && input instanceof Blob) {
+    // A File from request.formData() knows its own name and size.
+    settings.filename ??= input.name;
+    const max = settings.limits.maxFileBytes;
+    if (input.size > max) return blocked('file-too-large', `File is larger than ${max} bytes`);
+    input = new Uint8Array(await input.arrayBuffer());
+  } else if (input instanceof ArrayBuffer) {
+    input = new Uint8Array(input);
+  } else if (!(input instanceof Uint8Array)) {
+    throw new TypeError('upload-guard: checkFile needs a file path, Buffer, Uint8Array, ArrayBuffer, Blob or File');
   }
-  const settings = { filename: filename ?? (isPath ? basename(input) : undefined), allow, limits };
   if (!thread) return run(input, settings);
 
   // The thread gets its own copy, so the caller's buffer stays usable.
@@ -58,10 +66,13 @@ function start() {
     idle.push(worker);
     next();
   });
-  worker.on('error', () => {
+  // A thread that fails or stops on its own must not leave its caller waiting.
+  const failed = () => {
     finish(worker, blocked('check-failed', 'The file could not be checked'));
     retire(worker);
-  });
+  };
+  worker.on('error', failed);
+  worker.on('exit', failed);
   return worker;
 }
 

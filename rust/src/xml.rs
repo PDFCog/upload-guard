@@ -8,8 +8,9 @@ const MAX_TEXT: usize = 64 * 1024;
 
 pub trait Handler {
     fn open(&mut self, tag: &Tag);
-    /// All text inside an element that `wants_text` asked for.
-    fn text(&mut self, element: &str, text: &str);
+    /// All text inside an element that `wants_text` asked for. `whole` is false
+    /// when the text was too long to keep and its end is missing.
+    fn text(&mut self, element: &str, text: &str, whole: bool);
     fn wants_text(&self, element: &str) -> bool;
     /// The document declares a document type. `html` is true for a plain
     /// `<!DOCTYPE html ...>` that defines nothing of its own.
@@ -233,8 +234,9 @@ impl<H: Handler> Reader<H> {
                 .is_some_and(|(name, _)| name.as_bytes() == closing)
             {
                 let (name, text) = self.capture.take().unwrap();
+                let whole = text.len() < MAX_TEXT;
                 self.handler
-                    .text(&name, &decode(&String::from_utf8_lossy(&text)));
+                    .text(&name, &decode(&String::from_utf8_lossy(&text)), whole);
             }
         } else {
             let tag = Tag::parse(&raw);
