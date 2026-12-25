@@ -13,7 +13,7 @@
 [![dependencies](https://img.shields.io/badge/dependencies-0-success)](https://github.com/PDFCog/upload-guard/blob/main/package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/PDFCog/upload-guard/blob/main/LICENSE)
 
-[Quick start](#quick-start) · [Examples](#examples) · [What it catches](#what-it-catches) · [Options](#options) · [Where it runs](#where-it-runs) · [Limits](#what-it-does-not-do)
+[Quick start](#quick-start) · [Examples](#examples) · [Command line](#command-line) · [What it catches](#what-it-catches) · [Options](#options) · [Where it runs](#where-it-runs) · [Limits](#what-it-does-not-do)
 
 </div>
 
@@ -25,7 +25,7 @@ content when it is opened. `upload-guard` reads the file first, without running 
 you whether to go on.
 
 - **One function.** Pass a file, get `safe` and a list of reasons.
-- **No runtime dependencies.** A Rust core in one 120 KB WebAssembly file. Nothing is compiled on install.
+- **No runtime dependencies.** A Rust core in one 130 KB WebAssembly file. Nothing is compiled on install.
 - **Stays out of the way.** In Node, checks run on background threads with a time limit.
 - **Private.** Files are checked in your own process and sent nowhere.
 
@@ -47,7 +47,8 @@ const result = await checkFile('uploads/report.xlsx');
 if (!result.safe) console.log(result.issues);
 ```
 
-`checkFile` takes a path, `Buffer` or `Uint8Array`. For a file with macros it returns:
+`checkFile` takes a path, `Buffer`, `Uint8Array`, `ArrayBuffer`, `Blob` or `File`. With `require`, use
+`const { checkFile } = require('upload-guard')`. For a file with macros it returns:
 
 ```js
 {
@@ -59,8 +60,8 @@ if (!result.safe) console.log(result.issues);
 }
 ```
 
-A problem with the file is always reported in the result. `checkFile` only throws for a missing path or
-a wrong argument.
+A problem with the file is always reported in the result. `checkFile` only throws for a missing path, a
+wrong argument or a wrong option, such as an `allow` code that does not exist.
 
 ## Examples
 
@@ -90,17 +91,31 @@ import { checkFile } from 'upload-guard';
 
 export async function POST(request) {
   const file = (await request.formData()).get('file');
-  const bytes = new Uint8Array(await file.arrayBuffer());
 
-  const { safe, issues } = await checkFile(bytes, { filename: file.name });
+  const { safe, issues } = await checkFile(file); // a File knows its own name
   if (!safe) return Response.json({ issues }, { status: 400 });
 
   return Response.json({ ok: true });
 }
 ```
 
-To check files on your own computer, clone the repository and run
-[`examples/check-files.mjs`](https://github.com/PDFCog/upload-guard/blob/main/examples/check-files.mjs).
+## Command line
+
+```bash
+npx upload-guard uploads/*.xlsx invoice.pdf
+```
+
+```
+safe     uploads/report.xlsx
+BLOCKED  uploads/budget.xlsm
+         macro: Contains macros (xl/vbaProject.bin)
+safe     invoice.pdf
+```
+
+The exit code is 0 when every file is safe, 1 when any file is blocked and 2 when a file could not be read,
+so it can stop a script or a CI job. `--json` prints one JSON object per file, `--allow macro,embedded-object`
+accepts those codes, `--max-size 10` sets the largest file in megabytes and `--quiet` prints blocked files
+only.
 
 ## What it catches
 
@@ -110,7 +125,7 @@ To check files on your own computer, clone the repository and run
 | | `corrupt`, `duplicate-entry`, `path-traversal` | An archive that two readers could understand differently, or damaged XML. |
 | | `xml-entity` | XML that declares its own entities or document type. |
 | **Office** | `macro`, `activex`, `embedded-object` | Code or other files carried inside the document. |
-| | `external-content`, `unsafe-link` | Content fetched from another server on open, or links that run code. |
+| | `external-content`, `unsafe-link` | Pictures, templates, Word fields, web queries and data connections that fetch from another server on open, and links that run code or reach a file server. |
 | | `unsafe-formula`, `dde-field` | Formulas and fields that fetch data or start a program. |
 | | `unsafe-name`, `huge-range` | Names such as `__proto__`, and cell ranges sized to exhaust memory. |
 | **PDF** | `pdf-javascript`, `pdf-launch`, `pdf-active-content` | Scripts, launch actions, rich media and XFA forms. |
@@ -118,8 +133,12 @@ To check files on your own computer, clone the repository and run
 | **Any file** | `type-mismatch`, `unsupported-type`, `legacy-office`, `encrypted` | Not what its name says, or cannot be checked. |
 | | `file-too-large`, `timeout`, `check-failed` | The check could not be completed, so the file is not called safe. |
 
-Warnings (`severity: 'warn'`) do not make a file unsafe: `external-reference`, `csv-formula-like`, and an
-embedded Office file such as the data behind a chart.
+Warnings (`severity: 'warn'`) do not make a file unsafe: `external-reference` and `csv-formula-like`.
+
+An Office file inside another one, such as the workbook behind a chart, is checked like the upload itself.
+A problem in it is reported with a `part` such as `ppt/embeddings/Workbook1.xlsx > xl/vbaProject.bin`.
+
+Every code is in the exported `ISSUE_CODES` array and in the `IssueCode` type.
 
 ## Options
 
@@ -143,15 +162,16 @@ await checkFile(file, {
 | `maxRangeCells` | 5 million | Cells in ranges |
 
 The defaults are exported as `DEFAULT_LIMITS`. Structural failures of the archive cannot be allowed,
-because nothing after them was checked.
+because nothing after them was checked. An unknown option, limit or code throws a `TypeError`, so a
+spelling mistake cannot leave a file checked with settings you did not mean.
 
 ## Where it runs
 
 **Node 18 or newer, and Bun.** Checks run on up to two background threads, so a file built to be slow does
 not hold up your server. A check that passes `timeoutMs` is stopped and reported as `timeout`.
 
-**Browsers.** The same import works with a bundler. `checkFile` also takes a `File`, `Blob` or
-`ArrayBuffer`. It runs on the calling thread, so call it from a Web Worker to keep the page responsive.
+**Browsers.** The same import works with a bundler. `checkFile` takes a `File`, `Blob`, `ArrayBuffer` or
+`Uint8Array`. It runs on the calling thread, so call it from a Web Worker to keep the page responsive.
 
 **Cloudflare Workers.** Pass the WebAssembly module in once:
 
@@ -171,13 +191,18 @@ your server code, keep `worker.js` and `check.wasm` next to the bundled file.
 
 - It finds known tricks. It is not an antivirus and does not promise that a file is harmless.
 - Old `.doc`, `.xls`, `.ppt` and `.xlsb` files and password-protected files are blocked, not inspected.
-- Embedded files are blocked by default, which also stops old-style equations. Use
+- Embedded files other than Office files are blocked by default, which also stops old-style equations. Use
   `allow: ['embedded-object']` if your users need them.
+- Word documents pasted from a web page can keep pictures as `INCLUDEPICTURE` fields that point at the
+  site. They are blocked as `external-content`, like any picture loaded from another server. Use
+  `allow: ['external-content']` to accept them.
+- In PDFs it looks for scripts, launch actions, attachments and rich media. It does not judge where
+  ordinary links go.
 
 ## How it is built
 
 The checks are written in Rust ([`rust/`](https://github.com/PDFCog/upload-guard/tree/main/rust)) and
-compiled to one WebAssembly file, `src/check.wasm` (about 120 KB, 50 KB gzipped). Compressed data is scanned
+compiled to one WebAssembly file, `src/check.wasm` (about 130 KB, 53 KB gzipped). Compressed data is scanned
 while it is unpacked, 32 KB at a time, so memory stays flat however large the file claims to be.
 
 ```bash
@@ -186,7 +211,14 @@ npm test
 
 rustup target add wasm32-unknown-unknown
 npm run build   # only after changing the Rust code: rebuilds src/check.wasm
+
+npm run corpus -- ~/real-files --save before.json     # verdicts for a folder of real files
+npm run corpus -- ~/real-files --compare before.json  # what a change blocks or lets through
 ```
+
+Each release is run against the Apache POI and pdf.js test files, about 2,500 real and deliberately broken
+documents, to see what a change newly blocks or lets through. See the
+[changelog](https://github.com/PDFCog/upload-guard/blob/main/CHANGELOG.md).
 
 Found a file that gets past it, or a good file that is blocked? Please
 [open an issue](https://github.com/PDFCog/upload-guard/issues). If the file could harm others, email

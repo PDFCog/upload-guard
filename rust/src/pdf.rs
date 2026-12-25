@@ -12,6 +12,8 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) {
     let mut work = buf.len() as u64 * 4 + 1024 * 1024;
     let mut damaged = false;
     let mut unreadable = false;
+    // Inside an object stream that is not compressed, up to its `endstream`.
+    let mut plain_objects = false;
 
     while at < buf.len() {
         let rest = &buf[at..];
@@ -22,63 +24,67 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) {
         at += step;
         let rest = &buf[at..];
         if rest.first() == Some(&b'/') {
-            at += names.read(rest, at >= stream_end);
+            at += names.read(rest, at >= stream_end || plain_objects);
             continue;
         }
-        let Some(body) = rest.strip_prefix(b"stream").and_then(|r| {
-            r.strip_prefix(b"\n")
-                .or(r.strip_prefix(b"\r\n"))
-                .or(r.strip_prefix(b"\r"))
-        }) else {
-            at += 1;
-            continue;
-        };
-        if buf[..at].ends_with(b"end") {
+        if rest.starts_with(b"stream") && buf[..at].ends_with(b"end") {
+            plain_objects = false;
             at += 6;
             continue;
         }
+        let Some(body) = rest.strip_prefix(b"stream").and_then(stream_body) else {
+            at += 1;
+            continue;
+        };
 
-        // The dictionary sits between the last stream keyword and this one.
-        let before = &buf[at.saturating_sub(4096).max(last_stream)..at];
-        last_stream = at;
-        let dict = &before[rfind(before, b"obj").unwrap_or(0)..];
-        let info = Dict::read(dict);
+        // The dictionary is whatever lies between the last stream and this one.
+        let gap = if stream_end <= at {
+            stream_end
+        } else {
+            last_stream
+        };
+        let info = Dict::read(&buf[gap..at], &buf[last_stream..at]);
         at += 6;
+        last_stream = at;
         if at >= stream_end {
             stream_end = find(body, b"endstream").map_or(buf.len(), |e| buf.len() - body.len() + e);
         }
+
         // The dictionary can be padded or disguised, so the data itself decides.
         let zlib = body.len() > 2
             && body[0] & 0x0f == 8
             && (body[0] as u32 * 256 + body[1] as u32).is_multiple_of(31);
-        if info.flate == 0 && !zlib {
-            if info.objects {
-                // Not compressed: its names are plain text, unless it uses another filter.
-                unreadable |= info.filters > 0;
-                names.scan(
-                    &body[..find(body, b"endstream").unwrap_or(body.len())],
-                    true,
+        let mut inflated = false;
+        if zlib {
+            let max = limits.max_entry_bytes.min(budget);
+            let mut inner = Tail::default();
+            let (used, size, result) =
+                inflate(body, true, max, |b| inner.push(b, info.objects, &mut names));
+            inner.finish(info.objects, &mut names);
+            budget -= size.min(budget);
+            work = work.saturating_sub(used as u64);
+            if matches!(result, Err(Stop::TooBig)) || work == 0 {
+                report.fatal(
+                    "zip-bomb",
+                    "Compressed data expands to more than the size limit",
+                    "",
                 );
+                break;
             }
+            inflated = result.is_ok();
+        }
+        if !info.objects {
             continue;
         }
-        let max = limits.max_entry_bytes.min(budget);
-        let mut inner = Tail::default();
-        let (used, size, result) =
-            inflate(body, true, max, |b| inner.push(b, info.objects, &mut names));
-        inner.finish(info.objects, &mut names);
-        budget -= size.min(budget);
-        work = work.saturating_sub(used as u64);
-        if matches!(result, Err(Stop::TooBig)) || work == 0 {
-            report.fatal(
-                "zip-bomb",
-                "Compressed data expands to more than the size limit",
-                "",
-            );
-            break;
+        // An object stream holds objects that are seen nowhere else, so it must
+        // be read here exactly as a PDF reader would read it.
+        if info.filter && info.flate_only {
+            damaged |= !inflated;
+        } else if info.filter {
+            unreadable = true;
+        } else {
+            plain_objects = true;
         }
-        damaged |= info.objects && matches!(result, Err(Stop::Damaged));
-        unreadable |= info.objects && (info.filters > 1 || info.predictor);
     }
 
     if names.encrypt {
@@ -199,37 +205,141 @@ impl Tail {
     }
 }
 
+/// What a stream's dictionary says about how to read the stream.
 #[derive(Default)]
 struct Dict {
+    /// An object stream. Readers find these by number, not by `/Type`, so the
+    /// two keys every reader needs are enough to count as one.
     objects: bool,
-    flate: usize,
-    filters: usize,
-    predictor: bool,
+    /// Has a `/Filter` entry.
+    filter: bool,
+    /// The only filter is Flate, with no predictor to undo afterwards.
+    flate_only: bool,
 }
 
 impl Dict {
-    fn read(text: &[u8]) -> Self {
-        let mut d = Dict::default();
-        let mut at = 0;
-        while let Some(step) = text[at..].iter().position(|&b| b == b'/') {
-            at += step;
-            let (name, len, used) = read_name(&text[at..]);
-            at += used;
-            match &name[..len] {
-                b"ObjStm" => d.objects = true,
-                b"FlateDecode" | b"Fl" => {
-                    d.flate += 1;
-                    d.filters += 1;
-                }
-                b"Predictor" => d.predictor = true,
-                n if n.ends_with(b"Decode") => d.filters += 1,
-                _ => {}
+    /// `gap` starts where the stream before this one ended. `wide` also takes
+    /// in that stream, and is used when `gap` does not end in a dictionary
+    /// that can be read with confidence.
+    fn read(gap: &[u8], wide: &[u8]) -> Self {
+        let names = dict_names(gap).unwrap_or_else(|| {
+            let mut all = DictNames::default();
+            let mut at = 0;
+            while let Some(step) = wide[at..].iter().position(|&b| b == b'/') {
+                at += step;
+                let (name, len, used) = read_name(&wide[at..]);
+                all.add(&name[..len]);
+                at += used;
             }
+            all
+        });
+        Dict {
+            objects: names.objstm || (names.n && names.first),
+            filter: names.filter,
+            flate_only: names.flate == 1 && names.filters == 1 && !names.params,
         }
-        d
     }
 }
 
-fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).rposition(|w| w == needle)
+#[derive(Default)]
+struct DictNames {
+    objstm: bool,
+    n: bool,
+    first: bool,
+    filter: bool,
+    params: bool,
+    flate: usize,
+    filters: usize,
+}
+
+impl DictNames {
+    fn add(&mut self, name: &[u8]) {
+        match name {
+            b"ObjStm" => self.objstm = true,
+            b"N" => self.n = true,
+            b"First" => self.first = true,
+            b"Filter" => self.filter = true,
+            b"DecodeParms" | b"DP" | b"Predictor" => self.params = true,
+            b"FlateDecode" | b"Fl" => {
+                self.flate += 1;
+                self.filters += 1;
+            }
+            b"AHx" | b"A85" | b"LZW" | b"RL" | b"CCF" | b"DCT" | b"Crypt" => self.filters += 1,
+            n if n.len() > 6 && n.ends_with(b"Decode") => self.filters += 1,
+            _ => {}
+        }
+    }
+}
+
+/// Reads PDF syntax up to a `stream` keyword and returns the names inside the
+/// dictionary that ends there. Strings and comments are skipped properly, so
+/// text inside them cannot pass for part of the dictionary. Returns `None`
+/// when the text does not end in one complete dictionary.
+fn dict_names(text: &[u8]) -> Option<DictNames> {
+    let mut names = DictNames::default();
+    let mut depth = 0usize;
+    let mut closed = false;
+    let mut at = 0;
+    while at < text.len() {
+        let b = text[at];
+        at += 1;
+        if b <= b' ' {
+            continue;
+        }
+        let was_closed = std::mem::take(&mut closed);
+        match b {
+            b'%' => {
+                at += text[at..]
+                    .iter()
+                    .position(|&c| c == b'\n' || c == b'\r')
+                    .unwrap_or(text.len() - at);
+                closed = was_closed;
+            }
+            b'(' => {
+                let mut open = 1;
+                while open > 0 {
+                    match *text.get(at)? {
+                        b'\\' => at += 1,
+                        b'(' => open += 1,
+                        b')' => open -= 1,
+                        _ => {}
+                    }
+                    at += 1;
+                }
+            }
+            b'<' if text.get(at) == Some(&b'<') => {
+                at += 1;
+                if depth == 0 {
+                    names = DictNames::default();
+                }
+                depth += 1;
+            }
+            b'<' => at += text[at..].iter().position(|&c| c == b'>')? + 1,
+            b'>' if text.get(at) == Some(&b'>') => {
+                at += 1;
+                depth = depth.checked_sub(1)?;
+                closed = depth == 0;
+            }
+            b'/' if depth > 0 => {
+                let (name, len, used) = read_name(&text[at - 1..]);
+                names.add(&name[..len]);
+                at += used - 1;
+            }
+            _ => {}
+        }
+    }
+    closed.then_some(names)
+}
+
+/// The data after a `stream` keyword. Readers skip to the next line whatever
+/// is left on this one, so spaces before the line end are accepted too.
+fn stream_body(rest: &[u8]) -> Option<&[u8]> {
+    let pad = rest
+        .iter()
+        .take_while(|&&b| b == b' ' || b == b'\t')
+        .count();
+    let rest = &rest[pad..];
+    rest.strip_prefix(b"\r\n")
+        .or(rest.strip_prefix(b"\n"))
+        .or(rest.strip_prefix(b"\r"))
 }

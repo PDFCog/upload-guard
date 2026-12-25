@@ -25,8 +25,10 @@ fn fail<T>(code: &'static str, message: &'static str, part: &str) -> Result<T, F
 /// List the files in a zip, refusing any archive that two readers could
 /// understand differently.
 pub fn read<'a>(buf: &'a [u8], limits: &Limits) -> Result<Vec<Entry<'a>>, Failure> {
-    let Some((count, directory)) = find_directory(buf) else {
-        return fail("corrupt", "ZIP directory not found", "");
+    let (count, directory) = match find_directory(buf) {
+        Ok(Some(found)) => found,
+        Ok(None) => return fail("corrupt", "ZIP directory not found", ""),
+        Err(()) => return fail("corrupt", "ZIP has more than one directory", ""),
     };
     if count == 0xffff || directory == 0xffff_ffff {
         return fail("corrupt", "ZIP64 archives are not accepted", "");
@@ -150,10 +152,29 @@ pub fn read<'a>(buf: &'a [u8], limits: &Limits) -> Result<Vec<Entry<'a>>, Failur
     Ok(entries)
 }
 
-fn find_directory(buf: &[u8]) -> Option<(usize, usize)> {
-    let last = buf.len().checked_sub(22)?;
-    (last.saturating_sub(65535)..=last)
+/// Finds the record at the end of the archive that says where the directory is.
+/// Downloads often gain a stray byte or two at the end, so bytes after the
+/// record are accepted. Some readers take the last record, others the last one
+/// whose comment runs exactly to the end of the file: the answer is `Err` when
+/// those two would read different directories.
+fn find_directory(buf: &[u8]) -> Result<Option<(usize, usize)>, ()> {
+    let Some(last) = buf.len().checked_sub(22) else {
+        return Ok(None);
+    };
+    let mut records = (last.saturating_sub(65535 + 22)..=last)
         .rev()
-        .find(|&i| u32_at(buf, i) == 0x0605_4b50 && i + 22 + u16_at(buf, i + 20) == buf.len())
-        .map(|i| (u16_at(buf, i + 10), u32_at(buf, i + 16)))
+        .filter(|&i| u32_at(buf, i) == 0x0605_4b50)
+        .map(|i| (i + 22 + u16_at(buf, i + 20), i));
+    let Some((end, at)) = records.find(|&(end, _)| end <= buf.len()) else {
+        return Ok(None);
+    };
+    let read = |i: usize| (u16_at(buf, i + 10), u32_at(buf, i + 16));
+    if end != buf.len() {
+        if let Some((_, exact)) = records.find(|&(end, _)| end == buf.len()) {
+            if read(exact) != read(at) {
+                return Err(());
+            }
+        }
+    }
+    Ok(Some(read(at)))
 }

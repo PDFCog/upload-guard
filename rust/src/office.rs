@@ -5,12 +5,36 @@ use crate::{zip, FileType, Limits, Report};
 /// Small parts can compress very well without being an attack.
 const RATIO_FLOOR: u64 = 10 * 1024 * 1024;
 const LAST_ROW: u64 = 1_048_576;
+/// Longer than any real field code.
+const MAX_FIELD: usize = 4096;
+
+/// An Office file inside an Office file is checked too, this many levels down.
+const MAX_DEPTH: usize = 2;
+/// An embedded file is unpacked whole before it is checked, so it has a size limit.
+const MAX_NESTED: usize = 32 * 1024 * 1024;
 
 pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) -> FileType {
+    archive(buf, limits, report, "", 0, &mut 0)
+}
+
+/// `outer` names the embedded file being checked, and is empty for the upload
+/// itself. `total` counts everything unpacked so far, at every level.
+fn archive(
+    buf: &[u8],
+    limits: &Limits,
+    report: &mut Report,
+    outer: &str,
+    depth: usize,
+    total: &mut u64,
+) -> FileType {
+    let path = |name: &str| match outer {
+        "" => name.to_string(),
+        _ => format!("{outer} > {name}"),
+    };
     let entries = match zip::read(buf, limits) {
         Ok(entries) => entries,
         Err(f) => {
-            report.fatal(f.code, f.message, &f.part);
+            report.fatal(f.code, f.message, &path(&f.part));
             return FileType::Unknown;
         }
     };
@@ -44,29 +68,31 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) -> FileType {
     })
     .map_or(FileType::Unknown, |k| k.0);
     if kind == FileType::Unknown {
-        report.fatal(
-            "unsupported-type",
-            "ZIP file is not a Word, Excel or PowerPoint file",
-            "",
-        );
+        if depth == 0 {
+            report.fatal(
+                "unsupported-type",
+                "ZIP file is not a Word, Excel or PowerPoint file",
+                "",
+            );
+        }
         return kind;
     }
 
-    let mut total = 0u64;
     for e in entries.iter().filter(|e| !e.key.ends_with('/')) {
-        check_name(&e.key, &e.name, report);
+        let name = &path(&e.name);
+        check_name(&e.key, name, report);
         // Stop as soon as a part has grown more than any real one does.
         let ratio_cap = (e.data.len() as u64)
             .saturating_mul(limits.max_ratio)
             .max(RATIO_FLOOR);
         let max = limits
             .max_entry_bytes
-            .min(limits.max_total_bytes - total)
+            .min(limits.max_total_bytes.saturating_sub(*total))
             .min(ratio_cap);
         let named_xml = [".xml", ".rels", ".vml"].iter().any(|x| e.key.ends_with(x));
         let part = Part {
             kind,
-            name: &e.name,
+            name,
             named_xml,
             limits,
             report,
@@ -77,26 +103,44 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) -> FileType {
         let mut scan = Scan::Start(part);
         let size = if e.deflated {
             let (_, size, result) = inflate(e.data, false, max, |b| scan.push(b, named_xml));
-            if result.is_ok() {
-                scan.finish();
-            }
             match result {
                 Err(Stop::TooBig) => {
-                    report.fatal("zip-bomb", "Expands to more than the size limit", &e.name);
+                    report.fatal("zip-bomb", "Expands to more than the size limit", name);
                     return kind;
                 }
                 Err(Stop::Damaged) => {
-                    report.fatal("corrupt", "Compressed data is damaged", &e.name);
+                    report.fatal("corrupt", "Compressed data is damaged", name);
                     return kind;
                 }
                 Ok(()) => size,
             }
         } else {
             scan.push(e.data, named_xml);
-            scan.finish();
             e.data.len() as u64
         };
-        total += size;
+        *total += size;
+
+        // A part that is itself a ZIP is a file inside the file. An Office
+        // file, such as the workbook behind a chart, is checked like the upload.
+        let mut checked = false;
+        if let Some(inner) = scan.finish() {
+            if inner.len() > MAX_NESTED || depth == MAX_DEPTH {
+                report.block(
+                    "embedded-object",
+                    "Contains an embedded file that is too large or too deeply nested to check",
+                    name,
+                );
+                continue;
+            }
+            checked = archive(&inner, limits, report, name, depth + 1, total) != FileType::Unknown;
+            if !checked {
+                report.block("embedded-object", "Contains an embedded file", name);
+                continue;
+            }
+        }
+        if e.key.contains("/embeddings/") && !checked {
+            report.block("embedded-object", "Contains an embedded file", name);
+        }
     }
     kind
 }
@@ -108,9 +152,6 @@ fn check_name(key: &str, name: &str, report: &mut Report) {
     if key.contains("/activex/") && key.ends_with(".bin") {
         report.block("activex", "Contains an ActiveX control", name);
     }
-    if key.contains("/embeddings/") {
-        embedded(key, name, report);
-    }
     if key == "xl/workbook.bin" {
         report.block(
             "legacy-office",
@@ -120,23 +161,12 @@ fn check_name(key: &str, name: &str, report: &mut Report) {
     }
 }
 
-/// Charts keep their data in a small embedded workbook, which is harmless.
-fn embedded(key: &str, name: &str, report: &mut Report) {
-    if [".xlsx", ".docx", ".pptx"].iter().any(|x| key.ends_with(x)) {
-        report.warn(
-            "embedded-object",
-            "Contains an embedded Office file, which was not checked",
-            name,
-        );
-    } else {
-        report.block("embedded-object", "Contains an embedded file", name);
-    }
-}
-
 /// Decides from the first bytes whether a part is XML, whatever it is called.
 enum Scan<'a> {
     Start(Part<'a>),
     Xml(Box<Reader<Part<'a>>>),
+    /// A ZIP file, kept whole so that it can be checked afterwards.
+    Zip(Vec<u8>),
     Skip,
 }
 
@@ -159,16 +189,27 @@ impl Scan<'_> {
             };
             if is_xml {
                 *self = Scan::Xml(Box::new(Reader::new(part)));
+            } else if bytes.starts_with(b"PK\x03\x04") {
+                *self = Scan::Zip(Vec::new());
             }
         }
-        if let Scan::Xml(reader) = self {
-            reader.push(bytes);
+        match self {
+            Scan::Xml(reader) => reader.push(bytes),
+            // One byte past the limit is enough to know it is too large.
+            Scan::Zip(kept) if kept.len() <= MAX_NESTED => kept.extend_from_slice(bytes),
+            _ => {}
         }
     }
 
-    fn finish(self) {
-        if let Scan::Xml(reader) = self {
-            reader.finish();
+    /// Returns the part's bytes if it turned out to be a ZIP file.
+    fn finish(self) -> Option<Vec<u8>> {
+        match self {
+            Scan::Xml(reader) => {
+                reader.finish();
+                None
+            }
+            Scan::Zip(kept) => Some(kept),
+            _ => None,
         }
     }
 }
@@ -182,7 +223,7 @@ struct Part<'a> {
     report: &'a mut Report,
     merged: u64,
     validated: u64,
-    /// First letters of the current Word field, which can be split over runs.
+    /// Code of the current Word field, which can be split over runs.
     field: String,
 }
 
@@ -191,7 +232,53 @@ impl Part<'_> {
         self.report.block(code, message, self.name);
     }
 
+    /// Checks where a finished Word field points, then forgets it.
+    fn end_field(&mut self) {
+        let code = std::mem::take(&mut self.field);
+        let word = field_word(&code).to_ascii_uppercase();
+        let places: Vec<Place> = field_args(&code[word.len()..])
+            .iter()
+            .map(|arg| Place::of(arg))
+            .collect();
+        match word.as_str() {
+            "INCLUDEPICTURE" | "INCLUDETEXT" | "IMPORT" | "LINK" => {
+                // With nothing to read, the address comes from a nested field
+                // and is only known when Word opens the file.
+                if places.is_empty() || places.iter().any(|p| *p != Place::Disk) {
+                    self.block(
+                        "external-content",
+                        "A field loads content from outside the file",
+                    );
+                } else {
+                    self.report.warn(
+                        "external-reference",
+                        "A field refers to another file",
+                        self.name,
+                    );
+                }
+            }
+            "HYPERLINK"
+                if places.contains(&Place::Script) || places.contains(&Place::FileServer) =>
+            {
+                self.block(
+                    "unsafe-link",
+                    "Contains a link that can run code or reach a file server",
+                );
+            }
+            _ => {}
+        }
+    }
+
     fn relationship(&mut self, tag: &Tag) {
+        // A strict reader refuses a repeated attribute and a loose one takes
+        // the last, so there is no single answer to what this tag says.
+        let mut seen: Vec<&str> = Vec::new();
+        for (name, _) in tag.attrs() {
+            if seen.contains(&name) {
+                return self.unreadable();
+            }
+            seen.push(name);
+        }
         let get = |n| tag.attr(n).unwrap_or_default();
         let (kind, target, mode) = (
             get("Type").to_ascii_lowercase(),
@@ -202,8 +289,13 @@ impl Part<'_> {
             self.block("macro", "Contains macros");
         }
         if !mode.eq_ignore_ascii_case("external") {
-            if kind.ends_with("/oleobject") || kind.ends_with("/package") {
-                embedded(&target.to_ascii_lowercase(), self.name, self.report);
+            // An embedded Office file is judged by its contents, not here.
+            let target = target.to_ascii_lowercase();
+            let office = [".xlsx", ".docx", ".pptx"]
+                .iter()
+                .any(|x| target.ends_with(x));
+            if (kind.ends_with("/oleobject") || kind.ends_with("/package")) && !office {
+                self.block("embedded-object", "Contains an embedded file");
             }
             return;
         }
@@ -272,22 +364,42 @@ impl Handler for Part<'_> {
         match self.kind {
             // Cells and values are most of a sheet and carry nothing to check.
             FileType::Xlsx if !matches!(tag.name, "c" | "v" | "t" | "si") => {
-                if tag.name == "ddeLink" {
-                    self.block(
+                match tag.name {
+                    "ddeLink" => self.block(
                         "unsafe-formula",
                         "Contains a DDE link that can run a program",
-                    );
+                    ),
+                    "webPr" => self.block(
+                        "external-content",
+                        "Contains a web query that fetches data from another server",
+                    ),
+                    "connection" => {
+                        let on_open = tag.attr("refreshOnLoad").unwrap_or_default();
+                        if on_open == "1" || on_open.eq_ignore_ascii_case("true") {
+                            self.block(
+                                "external-content",
+                                "A data connection is refreshed when the file is opened",
+                            );
+                        } else {
+                            self.report.warn(
+                                "external-reference",
+                                "Has a connection to outside data",
+                                self.name,
+                            );
+                        }
+                    }
+                    _ => {}
                 }
                 self.cells(tag);
             }
             FileType::Docx => match tag.name {
-                "fldChar" if tag.attr("fldCharType").as_deref() == Some("begin") => {
-                    self.field.clear()
-                }
+                // A field's code ends at "separate" or "end", or where a field
+                // nested inside it begins.
+                "fldChar" => self.end_field(),
                 "fldSimple" => {
-                    self.field.clear();
-                    self.text("instrText", &tag.attr("instr").unwrap_or_default());
-                    self.field.clear();
+                    self.end_field();
+                    self.text("instrText", &tag.attr("instr").unwrap_or_default(), true);
+                    self.end_field();
                 }
                 _ => {}
             },
@@ -311,21 +423,25 @@ impl Handler for Part<'_> {
         }
     }
 
-    fn text(&mut self, element: &str, text: &str) {
+    fn text(&mut self, element: &str, text: &str, whole: bool) {
         if self.kind == FileType::Docx {
-            if self.field.len() < 64 {
-                self.field.extend(text.chars().take(64));
-            }
-            let word = self
-                .field
-                .trim_start()
-                .split(|c: char| !c.is_ascii_alphabetic())
-                .next()
-                .unwrap_or("");
+            // Spaces before the field's name do not count, however many.
+            let text = if self.field.is_empty() {
+                text.trim_start()
+            } else {
+                text
+            };
+            let room = MAX_FIELD.saturating_sub(self.field.len());
+            self.field.extend(text.chars().take(room));
+            let word = field_word(&self.field);
             if word.eq_ignore_ascii_case("DDE") || word.eq_ignore_ascii_case("DDEAUTO") {
                 self.block("dde-field", "Contains a field that can run a program");
             }
             return;
+        }
+        if !whole {
+            // Excel stops at 8,192 characters, so nothing real is this long.
+            self.block("unsafe-formula", "A formula is too long to be checked");
         }
         if unsafe_formula(text) {
             self.block(
@@ -359,6 +475,48 @@ impl Handler for Part<'_> {
             self.name,
         );
     }
+}
+
+/// The name of a Word field: the first word of its code.
+fn field_word(code: &str) -> &str {
+    code.split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or("")
+}
+
+/// The file names and addresses in a field's code. Switches such as `\d` are
+/// left out, and `\\` is turned back into one backslash.
+fn field_args(code: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut chars = code.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        let quoted = c == '"';
+        if quoted {
+            chars.next();
+        }
+        let mut arg = String::new();
+        let mut switch = false;
+        while let Some(c) = chars.next() {
+            match c {
+                '"' if quoted => break,
+                c if !quoted && c.is_whitespace() => break,
+                '\\' => match chars.peek() {
+                    Some('\\') | Some('"') => arg.extend(chars.next()),
+                    _ if arg.is_empty() && !quoted => switch = true,
+                    _ => arg.push(c),
+                },
+                c => arg.push(c),
+            }
+        }
+        if !switch && !arg.is_empty() {
+            args.push(arg);
+        }
+    }
+    args
 }
 
 #[derive(PartialEq)]

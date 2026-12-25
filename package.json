@@ -1,29 +1,47 @@
 {
   "name": "upload-guard",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Check untrusted Excel, Word, PowerPoint, PDF and CSV files before any parser opens them.",
   "type": "module",
-  "main": "src/index.js",
+  "main": "src/index.cjs",
+  "module": "src/index.js",
   "types": "src/index.d.ts",
+  "bin": {
+    "upload-guard": "bin/upload-guard.js"
+  },
   "exports": {
     ".": {
+      "node": {
+        "import": {
+          "types": "./src/index.d.ts",
+          "default": "./src/index.js"
+        },
+        "require": {
+          "types": "./src/index.d.cts",
+          "default": "./src/index.cjs"
+        }
+      },
       "types": "./src/index.d.ts",
-      "node": "./src/index.js",
       "default": "./src/web.js"
     },
-    "./check.wasm": "./src/check.wasm"
+    "./check.wasm": "./src/check.wasm",
+    "./package.json": "./package.json"
   },
   "files": [
+    "bin",
     "src",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
+  "sideEffects": false,
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "build": "cargo build --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown && cp rust/target/wasm32-unknown-unknown/release/safe_upload_check.wasm src/check.wasm",
-    "test": "node --test"
+    "test": "node --test test/*.test.js",
+    "corpus": "node scripts/corpus.mjs"
   },
   "license": "MIT",
   "devDependencies": {
