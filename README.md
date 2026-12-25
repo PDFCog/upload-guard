@@ -13,7 +13,7 @@
 [![dependencies](https://img.shields.io/badge/dependencies-0-success)](https://github.com/PDFCog/upload-guard/blob/main/package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/PDFCog/upload-guard/blob/main/LICENSE)
 
-[Quick start](#quick-start) · [Examples](#examples) · [Command line](#command-line) · [What it catches](#what-it-catches) · [Options](#options) · [Where it runs](#where-it-runs) · [Limits](#what-it-does-not-do)
+[Quick start](#quick-start) · [Examples](#examples) · [Command line](#command-line) · [AI agents](#for-ai-agents) · [What it catches](#what-it-catches) · [Options](#options) · [Where it runs](#where-it-runs) · [Limits](#what-it-does-not-do)
 
 </div>
 
@@ -116,6 +116,63 @@ The exit code is 0 when every file is safe, 1 when any file is blocked and 2 whe
 so it can stop a script or a CI job. `--json` prints one JSON object per file, `--allow macro,embedded-object`
 accepts those codes, `--max-size 10` sets the largest file in megabytes and `--quiet` prints blocked files
 only.
+
+## For AI agents
+
+An agent that reads files people send it has the same problem as a server. Two ways to give it the check,
+both inside this package and with no extra dependencies.
+
+### MCP server
+
+`npx upload-guard mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin
+and stdout. It offers two tools, `check_file` (a path) and `check_file_base64` (content), and nothing
+that writes or deletes. Add it to Claude Code with:
+
+```sh
+claude mcp add upload-guard -- npx -y upload-guard mcp
+```
+
+or to any client that takes a JSON configuration, such as Claude Desktop or Cursor:
+
+```json
+{
+  "mcpServers": {
+    "upload-guard": { "command": "npx", "args": ["-y", "upload-guard", "mcp"] }
+  }
+}
+```
+
+It follows protocol revision 2026-07-28 and also answers the `initialize` handshake of earlier
+revisions. Tested with the official TypeScript client.
+
+### Tool definitions for your own agent
+
+`upload-guard/ai` exports the same tools as plain objects, in the shape each model API expects, and a
+function that runs the call the model makes.
+
+```js
+import Anthropic from '@anthropic-ai/sdk';
+import { anthropicTools, runTool } from 'upload-guard/ai';
+
+const client = new Anthropic();
+const response = await client.messages.create({
+  model: 'claude-sonnet-5-6',
+  max_tokens: 1024,
+  tools: anthropicTools(),
+  messages: [{ role: 'user', content: 'Is /srv/uploads/report.xlsx safe to open?' }],
+});
+
+for (const block of response.content) {
+  if (block.type === 'tool_use') {
+    const result = await runTool(block.name, block.input);   // { safe, type, issues }
+    // send it back as the tool_result for block.id
+  }
+}
+```
+
+`openaiTools()` gives the same tools for OpenAI-style chat completions, and `tools` is the neutral
+form with `name`, `description` and `inputSchema`. `runTool` only accepts an absolute path, and
+throws a `TypeError` for an unknown tool or wrong arguments.
 
 ## What it catches
 

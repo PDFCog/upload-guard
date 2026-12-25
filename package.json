@@ -24,6 +24,10 @@
       "types": "./src/index.d.ts",
       "default": "./src/web.js"
     },
+    "./ai": {
+      "types": "./src/ai.d.ts",
+      "default": "./src/ai.js"
+    },
     "./check.wasm": "./src/check.wasm",
     "./package.json": "./package.json"
   },
@@ -67,7 +71,11 @@
     "malicious file",
     "untrusted file",
     "wasm",
-    "rust"
+    "rust",
+    "mcp",
+    "model context protocol",
+    "ai agent",
+    "llm tool"
   ],
   "repository": {
     "type": "git",

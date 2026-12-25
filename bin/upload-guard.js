@@ -4,7 +4,15 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { checkFile } from '../src/index.js';
 
+if (process.argv[2] === 'mcp') {
+  // An MCP server for AI agents, on stdin and stdout.
+  const { serve } = await import('../src/mcp.js');
+  await serve();
+  process.exit(0);
+}
+
 const HELP = `Usage: upload-guard [options] <file...>
+       upload-guard mcp          Run as an MCP server for AI agents (stdin and stdout)
 
 Checks Excel, Word, PowerPoint, PDF and CSV files without opening them.
 

@@ -34,6 +34,10 @@ files meant to get past it. Every case below is now a test.
 
 ### New
 
+- **For AI agents:** `npx upload-guard mcp` runs a Model Context Protocol server with two tools,
+  `check_file` and `check_file_base64`, for Claude, Cursor and other agents. `upload-guard/ai` exports
+  the same tools as plain objects for the Claude and OpenAI-style APIs, with `runTool` to run the call.
+  No dependencies were added.
 - `npx upload-guard report.xlsx` checks files from the command line, with `--json`, `--allow`,
   `--max-size` and `--quiet`. The exit code is 0 when every file is safe and 1 when one is blocked.
 - `require('upload-guard')` works, on every supported Node version.
