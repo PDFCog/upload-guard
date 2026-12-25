@@ -49,7 +49,7 @@ function next() {
 }
 
 function start() {
-  const worker = new Worker(new URL('./worker.js', import.meta.url));
+  const worker = new Worker(new URL('./worker.js', import.meta.url), { execArgv: [] });
   threads++;
   worker.on('message', ({ result, error }) => {
     finish(worker, result, error);
