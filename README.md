@@ -1,8 +1,29 @@
+<div align="center">
+
 # upload-guard
 
-Check an uploaded Excel, Word, PowerPoint, PDF or CSV file before your parser opens it.
+**Check an uploaded Excel, Word, PowerPoint, PDF or CSV file before your parser opens it.**
 
-Status: private first version, not published. The name is a placeholder.
+[![npm](https://img.shields.io/npm/v/upload-guard?color=cb3837&logo=npm)](https://www.npmjs.com/package/upload-guard)
+[![ci](https://github.com/PDFCog/upload-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/PDFCog/upload-guard/actions/workflows/ci.yml)
+[![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
+[![install size](https://img.shields.io/badge/package-57%20kB-blue)](https://www.npmjs.com/package/upload-guard)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+Rust core · one small WebAssembly file · Node, Bun, browsers and Cloudflare Workers
+
+</div>
+
+---
+
+Parsers such as exceljs, mammoth and pdf-lib trust the file they are given. A small
+crafted workbook can exhaust a server's memory, and a document can carry macros,
+scripts or links that fetch content when it is opened. `upload-guard` reads the file
+first, without running anything in it, and tells you whether to go on.
+
+```sh
+npm install upload-guard
+```
 
 ```js
 import { checkFile } from 'upload-guard';
@@ -79,7 +100,7 @@ init(wasm);
 
 Outside Node there is no time limit, so keep `limits` tight there.
 
-## Limits of this version
+## What it does not do
 
 - It finds known tricks. It is not an antivirus and does not promise that a file is harmless.
 - Old `.doc`, `.xls`, `.ppt` and `.xlsb` files and password-protected files are blocked, not inspected.
@@ -88,6 +109,7 @@ Outside Node there is no time limit, so keep `limits` tight there.
 - Tested on Node 22, Bun 1.4, Chrome 159 and Cloudflare's local runtime. Deno is untested.
 
 ## How it is built
+
 
 The checks are written in Rust (`rust/`) and compiled to one WebAssembly file,
 `src/check.wasm` (about 120 KB, 50 KB gzipped). There are no runtime dependencies and
@@ -99,3 +121,7 @@ rustup target add wasm32-unknown-unknown
 npm run build   # rebuilds src/check.wasm
 npm test
 ```
+
+## License
+
+MIT. Built by [PDFCog](https://pdfcog.com), the PDF API for developers and AI agents.
