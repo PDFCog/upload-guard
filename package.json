@@ -1,0 +1,60 @@
+{
+  "name": "upload-guard",
+  "version": "0.1.0",
+  "description": "Check untrusted Excel, Word, PowerPoint, PDF and CSV files before any parser opens them.",
+  "type": "module",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "node": "./src/index.js",
+      "default": "./src/web.js"
+    },
+    "./check.wasm": "./src/check.wasm"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "cargo build --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown && cp rust/target/wasm32-unknown-unknown/release/safe_upload_check.wasm src/check.wasm",
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "docx": "9.21.0",
+    "exceljs": "4.4.0",
+    "fflate": "^0.8.2",
+    "pdf-lib": "1.17.1",
+    "pdfkit": "0.21.0",
+    "pptxgenjs": "4.0.1"
+  },
+  "keywords": [
+    "upload",
+    "file upload",
+    "security",
+    "validation",
+    "xlsx",
+    "docx",
+    "pptx",
+    "pdf",
+    "csv",
+    "zip bomb",
+    "macro",
+    "malicious file",
+    "untrusted file",
+    "wasm",
+    "rust"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PDFCog/upload-guard.git"
+  },
+  "homepage": "https://github.com/PDFCog/upload-guard#readme",
+  "bugs": "https://github.com/PDFCog/upload-guard/issues"
+}
