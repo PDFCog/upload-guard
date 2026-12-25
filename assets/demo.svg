@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 335" width="860" role="img" aria-label="upload-guard checking five files: one is safe, and a zip bomb, a CSV formula, a macro and a renamed file are blocked">
+<rect x="0.5" y="0.5" width="859" height="334" rx="12" fill="#0d1117" stroke="#30363d"/>
+<circle cx="24" cy="24" r="6" fill="#ff5f57"/><circle cx="44" cy="24" r="6" fill="#febc2e"/><circle cx="64" cy="24" r="6" fill="#28c840"/>
+<text x="430" y="29" text-anchor="middle" fill="#8b949e" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13">upload-guard</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="15">
+<text x="28" y="70" xml:space="preserve"><tspan fill="#8b949e">$</tspan><tspan fill="#e6edf3"> node examples/check-files.mjs uploads/*</tspan></text>
+<text x="28" y="106" xml:space="preserve"><tspan fill="#ff7b72" font-weight="700">BLOCKED</tspan><tspan fill="#e6edf3">  bomb.xlsx</tspan></text>
+<text x="28" y="131" xml:space="preserve"><tspan fill="#d2a8ff">         zip-bomb</tspan><tspan fill="#8b949e">: Expands to more than the size limit</tspan></text>
+<text x="28" y="156" xml:space="preserve"><tspan fill="#ff7b72" font-weight="700">BLOCKED</tspan><tspan fill="#e6edf3">  export.csv</tspan></text>
+<text x="28" y="181" xml:space="preserve"><tspan fill="#d2a8ff">         csv-formula</tspan><tspan fill="#8b949e">: A cell holds a formula that can fetch data or run a program</tspan></text>
+<text x="28" y="206" xml:space="preserve"><tspan fill="#ff7b72" font-weight="700">BLOCKED</tspan><tspan fill="#e6edf3">  macro.xlsx</tspan></text>
+<text x="28" y="231" xml:space="preserve"><tspan fill="#d2a8ff">         macro</tspan><tspan fill="#8b949e">: Contains macros</tspan></text>
+<text x="28" y="256" xml:space="preserve"><tspan fill="#ff7b72" font-weight="700">BLOCKED</tspan><tspan fill="#e6edf3">  renamed.pdf</tspan></text>
+<text x="28" y="281" xml:space="preserve"><tspan fill="#d2a8ff">         type-mismatch</tspan><tspan fill="#8b949e">: File is named .pdf but its contents are xlsx</tspan></text>
+<text x="28" y="306" xml:space="preserve"><tspan fill="#3fb950" font-weight="700">safe   </tspan><tspan fill="#e6edf3">  report.xlsx</tspan></text>
+</g></svg>
