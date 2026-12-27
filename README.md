@@ -133,7 +133,8 @@ can refuse a file with text its user cannot see. Add it to Claude Code with:
 claude mcp add upload-guard -- npx -y upload-guard mcp
 ```
 
-or to any client that takes a JSON configuration, such as Claude Desktop or Cursor:
+It is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.PDFCog/upload-guard`.
+Add it to any client that takes a JSON configuration, such as Claude Desktop or Cursor:
 
 ```json
 {

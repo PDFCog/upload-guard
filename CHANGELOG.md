@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- `mcpName` in package.json and a `server.json`, so the local MCP server (`npx -y upload-guard mcp`) can be listed in the
+  official MCP Registry as `io.github.PDFCog/upload-guard`. No code changes.
+
 ## 0.2.0
 
 Found by running 0.1.1 against 2,569 real files (the Apache POI and pdf.js test sets) and by building
