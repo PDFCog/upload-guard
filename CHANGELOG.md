@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Republished so the README shows on npmjs.com again (the 0.2.1 page showed no README). No code changes.
+
 ## 0.2.1
 
 - `mcpName` in package.json and a `server.json`, so the local MCP server (`npx -y upload-guard mcp`) can be listed in the
