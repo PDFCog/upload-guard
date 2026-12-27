@@ -1,0 +1,19 @@
+name: mcp-registry
+# Publishes server.json to the MCP Registry using GitHub OIDC, which can
+# prove PDFCog org membership (the interactive device login cannot).
+# Run it by hand after the npm version named in server.json is live.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
