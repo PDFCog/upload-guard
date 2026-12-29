@@ -10,4 +10,10 @@ function checkFile(input, options) {
   return loading.then((guard) => guard.checkFile(input, options));
 }
 
-module.exports = { checkFile, DEFAULT_LIMITS, ISSUE_CODES };
+/** Same as the `extractText` that `import` gives. */
+function extractText(input, options) {
+  loading ??= import('./index.js');
+  return loading.then((guard) => guard.extractText(input, options));
+}
+
+module.exports = { checkFile, extractText, DEFAULT_LIMITS, ISSUE_CODES };

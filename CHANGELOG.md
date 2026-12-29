@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- `extractText` returns a safe Office or CSV file's text without the parts a person cannot see. The MCP
+  server and `upload-guard/ai` offer it as `read_visible_text`.
+- `hidden-content` now also warns about white text on a white page or cell, text hidden by its Word style,
+  Excel cells formatted to show nothing, and, in PDFs, invisible, tiny and white-on-nothing text.
+
 ## 0.2.2
 
 - Republished so the README shows on npmjs.com again (the 0.2.1 page showed no README). No code changes.

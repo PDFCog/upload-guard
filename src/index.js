@@ -14,8 +14,23 @@ let threads = 0;
  * Check a file before a parser opens it. A file problem is always reported in
  * the result; this only throws for a missing path, a wrong argument or a wrong option.
  */
-export async function checkFile(input, options) {
+export function checkFile(input, options) {
+  return check(input, options, false);
+}
+
+/**
+ * Check a file and, when it is safe, also return the text a person would see in
+ * it: hidden sheets, slides and text are left out. Word, Excel, PowerPoint and
+ * CSV only; `text` is null for a PDF and for an unsafe file.
+ */
+export async function extractText(input, options) {
+  const result = await check(input, options, true);
+  return { ...result, text: result.text ?? null, truncated: result.truncated ?? false };
+}
+
+async function check(input, options, text) {
   const { thread, timeoutMs, ...settings } = readOptions(options);
+  settings.text = text;
   const isPath = typeof input === 'string';
   if (isPath) {
     settings.filename ??= basename(input);

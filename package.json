@@ -1,6 +1,6 @@
 {
   "name": "upload-guard",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "mcpName": "io.github.PDFCog/upload-guard",
   "description": "Check untrusted Excel, Word, PowerPoint, PDF and CSV files before any parser opens them.",
   "type": "module",

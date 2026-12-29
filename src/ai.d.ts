@@ -1,7 +1,7 @@
-import type { CheckOptions, CheckResult } from './index.js';
+import type { CheckOptions, CheckResult, TextResult } from './index.js';
 
 export interface ToolDefinition {
-  name: 'check_file' | 'check_file_base64';
+  name: 'check_file' | 'check_file_base64' | 'read_visible_text';
   description: string;
   inputSchema: Record<string, unknown>;
 }
@@ -16,4 +16,4 @@ export function openaiTools(): {
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }[];
 /** Run a tool call the model made and get the check result back. */
-export function runTool(name: string, args: Record<string, unknown>, options?: CheckOptions): Promise<CheckResult>;
+export function runTool(name: string, args: Record<string, unknown>, options?: CheckOptions): Promise<CheckResult | TextResult>;

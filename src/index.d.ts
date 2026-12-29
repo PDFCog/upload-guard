@@ -54,5 +54,18 @@ export const ISSUE_CODES: readonly IssueCode[];
  */
 export function checkFile(input: string | Uint8Array | ArrayBuffer | Blob, options?: CheckOptions): Promise<CheckResult>;
 
+export interface TextResult extends CheckResult {
+  /** The text a person would see. Null for a PDF and for a file that is not safe. */
+  text: string | null;
+  /** True when the file holds more text than is returned (about 2 MB). */
+  truncated: boolean;
+}
+
+/**
+ * Check a file and, when it is safe, also return its visible text: hidden sheets,
+ * slides and text are left out. Word, Excel, PowerPoint and CSV.
+ */
+export function extractText(input: string | Uint8Array | ArrayBuffer | Blob, options?: CheckOptions): Promise<TextResult>;
+
 /** Browsers, Deno and Cloudflare Workers only: say where check.wasm is. */
 export function init(wasm: WebAssembly.Module | BufferSource | URL | string): void;

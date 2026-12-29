@@ -19,7 +19,7 @@ const modern = {
 };
 
 test('tool definitions come in each API shape', () => {
-  assert.deepEqual(tools.map((tool) => tool.name), ['check_file', 'check_file_base64']);
+  assert.deepEqual(tools.map((tool) => tool.name), ['check_file', 'check_file_base64', 'read_visible_text']);
   assert.equal(anthropicTools()[0].input_schema.required[0], 'path');
   assert.equal(openaiTools()[0].type, 'function');
   assert.equal(openaiTools()[0].function.parameters.required[0], 'path');
@@ -45,7 +45,7 @@ test('MCP: requests that name their version, as revision 2026-07-28 asks', async
   assert.equal(discover.result._meta['io.modelcontextprotocol/serverInfo'].name, 'upload-guard');
 
   const list = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: modern } });
-  assert.equal(list.result.tools.length, 2);
+  assert.equal(list.result.tools.length, 3);
   assert.equal(list.result.cacheScope, 'public');
 
   const call = await handle({

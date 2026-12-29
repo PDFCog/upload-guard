@@ -25,7 +25,7 @@ content when it is opened. `upload-guard` reads the file first, without running 
 you whether to go on.
 
 - **One function.** Pass a file, get `safe` and a list of reasons.
-- **No runtime dependencies.** A Rust core in one 130 KB WebAssembly file. Nothing is compiled on install.
+- **No runtime dependencies.** A Rust core in one 160 KB WebAssembly file. Nothing is compiled on install.
 - **Stays out of the way.** In Node, checks run on background threads with a time limit.
 - **Private.** Files are checked in your own process and sent nowhere.
 
@@ -125,8 +125,8 @@ both inside this package and with no extra dependencies.
 ### MCP server
 
 `npx upload-guard mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin
-and stdout. It offers two tools, `check_file` (a path) and `check_file_base64` (content), and nothing
-that writes or deletes. The result also carries the `hidden-content` warning described below, so an agent
+and stdout. It offers three tools, `check_file` (a path), `check_file_base64` (content) and
+`read_visible_text` (a path), and nothing that writes or deletes. The result also carries the `hidden-content` warning described below, so an agent
 can refuse a file with text its user cannot see. Add it to Claude Code with:
 
 ```sh
@@ -176,6 +176,23 @@ for (const block of response.content) {
 form with `name`, `description` and `inputSchema`. `runTool` only accepts an absolute path, and
 throws a `TypeError` for an unknown tool or wrong arguments.
 
+## Only the text a person sees
+
+`extractText` checks the file and, when it is safe, also returns its text without the hidden parts. Give a
+language model this text instead of the file.
+
+```js
+import { extractText } from 'upload-guard';
+
+const { safe, text, truncated, issues } = await extractText('uploads/cv.docx');
+```
+
+It works for Word, Excel, PowerPoint and CSV. Left out: text marked or styled as hidden, white text on a
+white page or cell, hidden sheets, rows, columns and slides, comments, headers and footers. `text` is `null`
+for a PDF (they are checked, but their text is not extracted) and for a file that is not safe. Up to about
+2 MB comes back, and `truncated` says when there was more. The text is plain: numbers and dates are as
+stored in the file, not as formatted.
+
 ## What it catches
 
 | | Code | Meaning |
@@ -196,8 +213,10 @@ Warnings (`severity: 'warn'`) do not make a file unsafe: `external-reference`, `
 `hidden-content`.
 
 `hidden-content` means the file holds something a person does not see but a program reads: a hidden
-sheet or slide, Word text marked as hidden, or text of one point or smaller. Honest files have these
-too (16 of 757 real Office files tested), so it is a warning. It matters most when a language model will
+sheet or slide, text marked or styled as hidden, white text on a white page or cell, cells formatted to
+show nothing, or text too small to read. In a PDF it means invisible text (except beside images, where it
+is how scanned pages are made searchable), white text with nothing painted behind it, or a tiny font
+size. Honest files have these too (about 1 in 30 of the real files tested), so it is a warning. It matters most when a language model will
 read the file, because hidden text is where instructions aimed at the model are put. Treat it as
 blocking there: `if (result.issues.some((issue) => issue.code === 'hidden-content')) ...`
 
@@ -256,6 +275,9 @@ your server code, keep `worker.js` and `check.wasm` next to the bundled file.
 ## What it does not do
 
 - It finds known tricks. It is not an antivirus and does not promise that a file is harmless.
+- Spotting hidden text is a set of rules, not a view of the rendered page. Text can also be hidden by
+  being covered, placed off the page, or given a colour close to its background, and white text in
+  PowerPoint is not judged.
 - Old `.doc`, `.xls`, `.ppt` and `.xlsb` files and password-protected files are blocked, not inspected.
 - Embedded files other than Office files are blocked by default, which also stops old-style equations. Use
   `allow: ['embedded-object']` if your users need them.
@@ -268,7 +290,7 @@ your server code, keep `worker.js` and `check.wasm` next to the bundled file.
 ## How it is built
 
 The checks are written in Rust ([`rust/`](https://github.com/PDFCog/upload-guard/tree/main/rust)) and
-compiled to one WebAssembly file, `src/check.wasm` (about 130 KB, 53 KB gzipped). Compressed data is scanned
+compiled to one WebAssembly file, `src/check.wasm` (about 160 KB, 65 KB gzipped). Compressed data is scanned
 while it is unpacked, 32 KB at a time, so memory stays flat however large the file claims to be.
 
 ```bash

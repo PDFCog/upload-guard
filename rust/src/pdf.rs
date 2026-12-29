@@ -1,4 +1,5 @@
 use crate::inflate::{inflate, Stop};
+use crate::pdftext::Painted;
 use crate::{find, Limits, Report};
 
 pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) {
@@ -14,6 +15,7 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) {
     let mut unreadable = false;
     // Inside an object stream that is not compressed, up to its `endstream`.
     let mut plain_objects = false;
+    let mut painted = Painted::default();
 
     while at < buf.len() {
         let rest = &buf[at..];
@@ -46,7 +48,9 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) {
         let info = Dict::read(&buf[gap..at], &buf[last_stream..at]);
         at += 6;
         last_stream = at;
-        if at >= stream_end {
+        // Not something that only looks like a stream inside another one.
+        let outer = at >= stream_end;
+        if outer {
             stream_end = find(body, b"endstream").map_or(buf.len(), |e| buf.len() - body.len() + e);
         }
 
@@ -58,9 +62,15 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) {
         if zlib {
             let max = limits.max_entry_bytes.min(budget);
             let mut inner = Tail::default();
-            let (used, size, result) =
-                inflate(body, true, max, |b| inner.push(b, info.objects, &mut names));
+            painted.start();
+            let (used, size, result) = inflate(body, true, max, |b| {
+                inner.push(b, info.objects, &mut names);
+                if !info.objects {
+                    painted.push(b);
+                }
+            });
             inner.finish(info.objects, &mut names);
+            painted.finish();
             budget -= size.min(budget);
             work = work.saturating_sub(used as u64);
             if matches!(result, Err(Stop::TooBig)) || work == 0 {
@@ -74,6 +84,14 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) {
             inflated = result.is_ok();
         }
         if !info.objects {
+            if outer && !info.filter {
+                let end = stream_end
+                    .saturating_sub(buf.len() - body.len())
+                    .min(body.len());
+                painted.start();
+                painted.push(&body[..end]);
+                painted.finish();
+            }
             continue;
         }
         // An object stream holds objects that are seen nowhere else, so it must
@@ -102,6 +120,19 @@ pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) {
             "",
         );
     }
+    // A scanned page with a text layer draws that text invisibly, over the picture.
+    let hidden = if painted.white {
+        Some("Has white text with nothing painted behind it")
+    } else if painted.tiny {
+        Some("Has text too small to read")
+    } else if painted.invisible && !names.image {
+        Some("Has invisible text")
+    } else {
+        None
+    };
+    if let Some(message) = hidden {
+        report.warn("hidden-content", message, "");
+    }
     if names.script {
         report.block("pdf-javascript", "Contains JavaScript", "");
     }
@@ -127,6 +158,7 @@ struct Names {
     attachment: bool,
     active: bool,
     encrypt: bool,
+    image: bool,
 }
 
 impl Names {
@@ -139,6 +171,7 @@ impl Names {
             b"EmbeddedFile" | b"EmbeddedFiles" => self.attachment = true,
             b"RichMedia" => self.active = true,
             b"Encrypt" => self.encrypt = true,
+            b"Image" => self.image = true,
             b"XFA" => self.active = true,
             // Too short to look for inside binary data, where it turns up by
             // chance. A script action also needs /JavaScript, which is long.

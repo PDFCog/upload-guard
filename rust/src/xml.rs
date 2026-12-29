@@ -8,6 +8,8 @@ const MAX_TEXT: usize = 64 * 1024;
 
 pub trait Handler {
     fn open(&mut self, tag: &Tag);
+    /// An end tag. Self-closing elements report `open` only.
+    fn close(&mut self, _name: &str) {}
     /// All text inside an element that `wants_text` asked for. `whole` is false
     /// when the text was too long to keep and its end is missing.
     fn text(&mut self, element: &str, text: &str, whole: bool);
@@ -238,6 +240,8 @@ impl<H: Handler> Reader<H> {
                 self.handler
                     .text(&name, &decode(&String::from_utf8_lossy(&text)), whole);
             }
+            self.handler
+                .close(std::str::from_utf8(closing).unwrap_or(""));
         } else {
             let tag = Tag::parse(&raw);
             self.handler.open(&tag);

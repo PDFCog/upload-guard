@@ -56,7 +56,7 @@ export function readOptions(options = {}) {
 /** `options` must come from `readOptions`. */
 export function createChecker(loadModule) {
   let compiled;
-  return async function check(file, { filename, allow, limits }) {
+  return async function check(file, { filename, allow, limits, text }) {
     if (file.length > limits.maxFileBytes) return blocked('file-too-large', `File is larger than ${limits.maxFileBytes} bytes`);
 
     compiled ??= loadModule();
@@ -70,7 +70,7 @@ export function createChecker(loadModule) {
     // A fresh instance for each file: its memory is dropped afterwards, and a
     // crash in one check cannot affect the next.
     const { exports: wasm } = await WebAssembly.instantiate(module, {});
-    const config = new TextEncoder().encode(`${filename ?? ''}\0${allow.join(',')}`);
+    const config = new TextEncoder().encode(`${filename ?? ''}\0${allow.join(',')}\0${text ? 1 : ''}`);
     try {
       const ptr = wasm.alloc(file.length + config.length);
       const memory = new Uint8Array(wasm.memory.buffer);

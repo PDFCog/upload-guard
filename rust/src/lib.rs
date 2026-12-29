@@ -4,7 +4,9 @@ mod csv;
 mod inflate;
 mod office;
 mod pdf;
+mod pdftext;
 mod report;
+mod visible;
 mod wasm;
 mod xml;
 mod zip;
@@ -58,8 +60,15 @@ impl FileType {
     }
 }
 
-pub fn check(buf: &[u8], filename: &str, allow: &[&str], limits: &Limits) -> Report {
+pub fn check(
+    buf: &[u8],
+    filename: &str,
+    allow: &[&str],
+    limits: &Limits,
+    want_text: bool,
+) -> Report {
     let mut report = Report::new(allow);
+    report.want_text = want_text;
     if buf.len() as u64 > limits.max_file_bytes {
         report.fatal("file-too-large", "File is larger than the size limit", "");
         return report;
@@ -94,6 +103,10 @@ pub fn check(buf: &[u8], filename: &str, allow: &[&str], limits: &Limits) -> Rep
     } else if expected == Some(FileType::Csv) {
         report.file_type = FileType::Csv;
         csv::check(buf, &mut report);
+        // Everything in a CSV file is shown.
+        if want_text {
+            visible::plain(buf, &mut report);
+        }
     } else {
         report.fatal("unsupported-type", "File is not a supported type", "");
     }

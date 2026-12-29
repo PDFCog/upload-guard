@@ -1,4 +1,5 @@
 use crate::inflate::{inflate, Stop};
+use crate::visible::{Doc, Run};
 use crate::xml::{Handler, Reader, Tag};
 use crate::{zip, FileType, Limits, Report};
 
@@ -14,7 +15,10 @@ const MAX_DEPTH: usize = 2;
 const MAX_NESTED: usize = 32 * 1024 * 1024;
 
 pub fn check(buf: &[u8], limits: &Limits, report: &mut Report) -> FileType {
-    archive(buf, limits, report, "", 0, &mut 0)
+    let mut doc = Doc::new(report.want_text);
+    let kind = archive(buf, limits, report, &mut doc, "", 0, &mut 0);
+    doc.finish(kind, report);
+    kind
 }
 
 /// `outer` names the embedded file being checked, and is empty for the upload
@@ -23,6 +27,7 @@ fn archive(
     buf: &[u8],
     limits: &Limits,
     report: &mut Report,
+    doc: &mut Doc,
     outer: &str,
     depth: usize,
     total: &mut u64,
@@ -96,6 +101,9 @@ fn archive(
             named_xml,
             limits,
             report,
+            doc: &mut *doc,
+            top: depth == 0,
+            run: Run::default(),
             merged: 0,
             validated: 0,
             field: String::new(),
@@ -133,7 +141,11 @@ fn archive(
                 );
                 continue;
             }
-            checked = archive(&inner, limits, report, name, depth + 1, total) != FileType::Unknown;
+            // What an embedded file holds is not part of the visible text.
+            let mut nested = Doc::new(false);
+            checked = archive(&inner, limits, report, &mut nested, name, depth + 1, total)
+                != FileType::Unknown;
+            nested.finish(kind, report);
             if !checked {
                 report.block("embedded-object", "Contains an embedded file", name);
                 continue;
@@ -222,6 +234,11 @@ struct Part<'a> {
     named_xml: bool,
     limits: &'a Limits,
     report: &'a mut Report,
+    doc: &'a mut Doc,
+    /// Part of the upload itself, not of a file embedded in it.
+    top: bool,
+    /// What is known about the text being read now.
+    run: Run,
     merged: u64,
     validated: u64,
     /// Code of the current Word field, which can be split over runs.
@@ -292,6 +309,9 @@ impl Part<'_> {
             seen.push(name);
         }
         let get = |n| tag.attr(n).unwrap_or_default();
+        if self.top && self.name == "xl/_rels/workbook.xml.rels" {
+            self.doc.sheet_file(&get("Id"), &get("Target"));
+        }
         let (kind, target, mode) = (
             get("Type").to_ascii_lowercase(),
             get("Target"),
@@ -373,6 +393,7 @@ impl Handler for Part<'_> {
         if tag.name == "Relationship" {
             return self.relationship(tag);
         }
+        self.run.open(self.kind, self.name, tag, self.doc);
         match self.kind {
             // Cells and values are most of a sheet and carry nothing to check.
             FileType::Xlsx if !matches!(tag.name, "c" | "v" | "t" | "si") => {
@@ -402,8 +423,13 @@ impl Handler for Part<'_> {
                     }
                     "sheet" => {
                         let state = tag.attr("state").unwrap_or_default();
-                        if state == "hidden" || state == "veryHidden" {
+                        let hidden = state == "hidden" || state == "veryHidden";
+                        if hidden {
                             self.hidden("Has a hidden sheet");
+                        }
+                        if self.top && self.name == "xl/workbook.xml" {
+                            let id = tag.attr("id").unwrap_or_default();
+                            self.doc.sheet(&id, hidden);
                         }
                     }
                     _ => {}
@@ -419,7 +445,8 @@ impl Handler for Part<'_> {
                     self.text("instrText", &tag.attr("instr").unwrap_or_default(), true);
                     self.end_field();
                 }
-                // Styles only describe formatting that text may use, so they are left out.
+                // Styles only describe formatting that text may use, so they are
+                // judged where text uses them.
                 "vanish" | "webHidden" if !self.name.ends_with("styles.xml") && on(tag) => {
                     self.hidden("Has text marked as hidden");
                 }
@@ -434,6 +461,16 @@ impl Handler for Part<'_> {
                 }
                 _ => {}
             },
+            // In hundredths of a point.
+            FileType::Pptx
+                if matches!(tag.name, "rPr" | "defRPr")
+                    && tag
+                        .attr("sz")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .is_some_and(|v| v <= 100) =>
+            {
+                self.hidden("Has text too small to read");
+            }
             FileType::Pptx
                 if tag.name == "sld"
                     && tag.attr("show").is_some_and(|v| v == "0" || v == "false") =>
@@ -454,13 +491,30 @@ impl Handler for Part<'_> {
 
     fn wants_text(&self, element: &str) -> bool {
         match self.kind {
-            FileType::Xlsx => matches!(element, "f" | "definedName"),
-            FileType::Docx => element == "instrText",
+            FileType::Xlsx => {
+                matches!(element, "f" | "definedName")
+                    || (self.top && self.doc.want && matches!(element, "v" | "t"))
+            }
+            FileType::Docx => matches!(element, "instrText" | "t"),
+            FileType::Pptx => self.top && self.doc.want && element == "t",
             _ => false,
         }
     }
 
+    fn close(&mut self, name: &str) {
+        self.run.close(self.kind, name);
+    }
+
     fn text(&mut self, element: &str, text: &str, whole: bool) {
+        if matches!(element, "t" | "v") {
+            if let Some(message) = self
+                .run
+                .text(self.kind, self.name, element, text, self.top, self.doc)
+            {
+                self.hidden(message);
+            }
+            return;
+        }
         if self.kind == FileType::Docx {
             // Spaces before the field's name do not count, however many.
             let text = if self.field.is_empty() {

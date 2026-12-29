@@ -22,6 +22,11 @@ pub struct Report {
     pub issues: Vec<Issue>,
     blocked: bool,
     allow: Vec<String>,
+    /// The caller asked for the visible text too.
+    pub(crate) want_text: bool,
+    /// The text a person would see. Only ever given for a safe file.
+    pub text: Option<String>,
+    pub truncated: bool,
 }
 
 impl Report {
@@ -32,6 +37,9 @@ impl Report {
             issues: Vec::new(),
             blocked: false,
             allow,
+            want_text: false,
+            text: None,
+            truncated: false,
         }
     }
 
@@ -95,7 +103,13 @@ impl Report {
             }
             out.push('}');
         }
-        out.push_str("]}");
+        out.push(']');
+        if let Some(text) = self.text.as_ref().filter(|_| self.safe()) {
+            out.push_str(",\"text\":");
+            quote(text, &mut out);
+            let _ = write!(out, ",\"truncated\":{}", self.truncated);
+        }
+        out.push('}');
         out
     }
 }

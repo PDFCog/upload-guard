@@ -8,7 +8,8 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 {
     Box::leak(vec![0u8; len].into_boxed_slice()).as_mut_ptr()
 }
 
-/// Input is the file, then its name, a zero byte, and allowed codes split by commas.
+/// Input is the file, then its name, a zero byte, allowed codes split by commas, and
+/// optionally a zero byte and `1` to ask for the visible text.
 /// Returns a pointer to a 4-byte length followed by JSON.
 ///
 /// # Safety
@@ -29,7 +30,10 @@ pub unsafe extern "C" fn run(
     let input = std::slice::from_raw_parts(ptr, file_len + config_len);
     let (file, config) = input.split_at(file_len);
     let config = String::from_utf8_lossy(config);
-    let (name, allow) = config.split_once('\0').unwrap_or((&config, ""));
+    let mut fields = config.split('\0');
+    let name = fields.next().unwrap_or("");
+    let allow = fields.next().unwrap_or("");
+    let want_text = fields.next() == Some("1");
     let allow: Vec<&str> = allow.split(',').collect();
     let limits = Limits {
         max_file_bytes: max_file_bytes as u64,
@@ -39,7 +43,7 @@ pub unsafe extern "C" fn run(
         max_ratio: max_ratio as u64,
         max_range_cells: max_range_cells as u64,
     };
-    let json = check(file, name, &allow, &limits).to_json();
+    let json = check(file, name, &allow, &limits, want_text).to_json();
     let mut out = (json.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(json.as_bytes());
     Box::leak(out.into_boxed_slice()).as_ptr()
